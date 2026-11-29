@@ -29,6 +29,10 @@ const S_WHATSAPP_NET = "@s.whatsapp.net";
 const TC_TOKEN_REQUEST_TIMEOUT_MS = 3500;
 const SESSION_CACHE_TTL_MS = 5 * 60_000;
 const ACK_TIMEOUT_MS = 15_000;
+// Only user JIDs (@lid, @s.whatsapp.net) are normalised for routing. Any other server is passed through as the
+// engine wrote it, notably a group call's own address `<call-id>@call`: the server sends group_update and terminate
+// from it, and the engine sends preaccept, accept, heartbeat, relaylatency and peer_state to it.
+const isUserJid = (jid: string): boolean => /@(lid|s\.whatsapp\.net)$/.test(String(jid ?? ""));
 
 let _baileysModule: any = null;
 
@@ -557,7 +561,7 @@ export class SignalingBridge {
   #toBareJid = (jid: string): string => {
     const { jidDecode, jidEncode } = this.#baileys;
     const decoded = jidDecode(jid);
-    if (!decoded?.user) return jid;
+    if (!decoded?.user || !isUserJid(jid)) return jid;
     const server = jid.endsWith("@lid") ? "lid" : "s.whatsapp.net";
     return jidEncode(decoded.user, server);
   };
@@ -565,7 +569,7 @@ export class SignalingBridge {
   #toCallDeviceJid = (jid: string): string => {
     const { jidDecode, jidEncode } = this.#baileys;
     const decoded = jidDecode(jid);
-    if (!decoded?.user) return jid;
+    if (!decoded?.user || !isUserJid(jid)) return jid;
     const server = jid.endsWith("@lid") ? "lid" : "s.whatsapp.net";
     if (decoded.device == null) return jidEncode(decoded.user, server);
     return `${decoded.user}:${decoded.device}@${server}`;
@@ -616,7 +620,9 @@ export class SignalingBridge {
 
   #resolveOutboundPeerJid = (callId: string, wasmPeerJid: string): string => {
     const peerJid = String(wasmPeerJid ?? "").trim();
-    if (!peerJid || !callId) return peerJid;
+    // A stanza the engine addresses to the call itself (`<call-id>@call`) must reach the call server, not the peer
+    // device last seen for this call.
+    if (!peerJid || !callId || !isUserJid(peerJid)) return peerJid;
     return this.#remoteDevicePeerByCallId.get(callId) ?? peerJid;
   };
 
